@@ -1,0 +1,104 @@
+# Neuras: every number the designer uses. Change a number here, not in code.
+
+# How much each axis counts when variants are scored. A sentence's goals
+# ("small", "fast", "accurate") multiply these.
+[weights]
+accuracy = 1.0
+size = 0.5
+speed = 0.5
+simplicity = 0.3
+
+# What a goal word multiplies its axis by.
+[goals]
+boost = 2.5
+
+# The tasks Neuras knows, with their input and classes.
+[datasets.mnist]
+title = "handwritten digits (MNIST)"
+height = 28
+width = 28
+channels = 1
+classes = 10
+dir = "data/mnist"
+labels = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
+[datasets.fashion]
+title = "clothing images (Fashion-MNIST)"
+height = 28
+width = 28
+channels = 1
+classes = 10
+dir = "data/fashion"
+labels = ["T-shirt", "trouser", "pullover", "dress", "coat", "sandal", "shirt", "sneaker", "bag", "ankle boot"]
+
+# One decision per rule; each variant scored on the four axes (0..1).
+[rules.family]
+weight = 1.0
+variants.cnn = { accuracy = 1.0, size = 0.8, speed = 0.6, simplicity = 0.6 }
+variants.mlp = { accuracy = 0.55, size = 0.5, speed = 1.0, simplicity = 1.0 }
+
+# convolution blocks (cnn) or hidden layers (mlp)
+[rules.depth]
+weight = 1.0
+variants.one = { accuracy = 0.4, size = 1.0, speed = 1.0, simplicity = 1.0 }
+variants.two = { accuracy = 0.8, size = 0.7, speed = 0.7, simplicity = 0.8 }
+variants.three = { accuracy = 1.0, size = 0.5, speed = 0.5, simplicity = 0.6 }
+
+# channels in the first block (doubling each block) or hidden units
+[rules.width]
+weight = 1.0
+variants.narrow = { accuracy = 0.5, size = 1.0, speed = 1.0, simplicity = 1.0 }
+variants.medium = { accuracy = 0.8, size = 0.7, speed = 0.7, simplicity = 1.0 }
+variants.wide = { accuracy = 1.0, size = 0.3, speed = 0.4, simplicity = 1.0 }
+
+# how a cnn halves its feature maps
+[rules.downsample]
+weight = 1.0
+variants.maxpool = { accuracy = 1.0, size = 1.0, speed = 0.8, simplicity = 1.0 }
+variants.strided = { accuracy = 0.85, size = 1.0, speed = 1.0, simplicity = 0.9 }
+
+# how a cnn turns feature maps into class scores
+[rules.head]
+weight = 1.0
+variants.gap = { accuracy = 0.85, size = 1.0, speed = 1.0, simplicity = 0.9 }
+variants.flatten = { accuracy = 1.0, size = 0.4, speed = 0.9, simplicity = 1.0 }
+
+[draft]
+cnn_channels = { narrow = 8, medium = 16, wide = 32 }
+mlp_units = { narrow = 64, medium = 128, wide = 256 }
+kernel = 3
+
+[search]
+beam = 100   # wide enough for every design (72): a budget is checked after
+finalists = 5
+
+[checks]
+# a cnn must see at least this share of the input side with its last layer
+min_receptive_share = 0.5
+# no feature map smaller than this before the head
+min_map = 2
+
+# What a design promises on its task before training: the test accuracy
+# it should reach at least after the [train] epochs, by family and by size
+# (parameters -> accuracy; in between on a log scale, outside held at the
+# ends). Rules of thumb for small networks, checked against Neuras's own
+# runs (3 epochs, Adam): digits cnn 6,218 params 93.5%, 23,946 params 97.9%;
+# clothing cnn 104,202 params 90.6%.
+[promise.mnist]
+cnn = [[1000, 0.80], [6000, 0.92], [20000, 0.97], [100000, 0.98]]
+mlp = [[50000, 0.95], [120000, 0.96], [300000, 0.97]]
+
+[promise.fashion]
+cnn = [[6000, 0.80], [20000, 0.85], [100000, 0.88]]
+mlp = [[50000, 0.83], [120000, 0.84], [300000, 0.85]]
+
+[train]
+epochs = 3
+batch = 64
+learning_rate = 0.001
+seed = 7
+# training samples to use (0 = all); the test set is always whole
+samples = 0
+# the batch is split into this many chunks, one per thread, summed in order:
+# the same result on any machine
+chunks = 8

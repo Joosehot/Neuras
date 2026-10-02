@@ -1,0 +1,24 @@
+[package]
+name = "neuras"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic natural-language neural network designer: lexicon + design rules + beam search, every layer explained, every shape checked, and the design proved by training it"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "neuras"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+flate2 = "1"
+
+[profile.release]
+debug = false
