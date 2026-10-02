@@ -179,6 +179,27 @@ impl Model {
         let top = logits.iter().enumerate().fold((0, f32::NEG_INFINITY), |b, (i, &v)| if v > b.1 { (i, v) } else { b }).0;
         let mut d: Vec<f32> = exps.iter().map(|e| e / sum).collect();
         d[label] -= 1.0;
+        self.backprop(t, d, grads);
+        (loss, top == label)
+    }
+
+    /// Squared error against `target` (regression): the loss, and the
+    /// gradients added into `grads`.
+    pub fn backward_mse(&self, t: &Trace, target: &[f32], grads: &mut [Vec<f32>]) -> f32 {
+        let out = t.acts.last().expect("output");
+        let d: Vec<f32> = out.iter().zip(target).map(|(o, y)| 2.0 * (o - y)).collect();
+        let loss = out.iter().zip(target).map(|(o, y)| (o - y) * (o - y)).sum();
+        self.backprop(t, d, grads);
+        loss
+    }
+
+    /// The network's raw outputs for one input.
+    pub fn outputs(&self, x: &[f32]) -> Vec<f32> {
+        self.forward(x).acts.pop().expect("output")
+    }
+
+    /// The gradient `d` of the loss at the output, back through every layer.
+    fn backprop(&self, t: &Trace, mut d: Vec<f32>, grads: &mut [Vec<f32>]) {
         let mut pick_i = t.picks.len();
         for (li, op) in self.ops.iter().enumerate().rev() {
             let a = &t.acts[li];
@@ -266,7 +287,6 @@ impl Model {
                 }
             };
         }
-        (loss, top == label)
     }
 
     /// The class the network picks for one image.
