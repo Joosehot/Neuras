@@ -3,7 +3,7 @@
 # How much each axis counts when variants are scored. A sentence's goals
 # ("small", "fast", "accurate") multiply these.
 [weights]
-accuracy = 1.0
+accuracy = 2.0
 size = 0.5
 speed = 0.5
 simplicity = 0.3
@@ -51,6 +51,13 @@ variants.narrow = { accuracy = 0.5, size = 1.0, speed = 1.0, simplicity = 1.0 }
 variants.medium = { accuracy = 0.8, size = 0.7, speed = 0.7, simplicity = 1.0 }
 variants.wide = { accuracy = 1.0, size = 0.3, speed = 0.4, simplicity = 1.0 }
 
+# convolutions per block, for a cnn: one, or two in a row before halving
+# (more seen at each resolution, as VGG does)
+[rules.block]
+weight = 1.0
+variants.single = { accuracy = 0.7, size = 1.0, speed = 1.0, simplicity = 1.0 }
+variants.double = { accuracy = 1.0, size = 0.7, speed = 0.6, simplicity = 0.8 }
+
 # how a cnn halves its feature maps
 [rules.downsample]
 weight = 1.0
@@ -63,13 +70,33 @@ weight = 1.0
 variants.gap = { accuracy = 0.85, size = 1.0, speed = 1.0, simplicity = 0.9 }
 variants.flatten = { accuracy = 1.0, size = 0.4, speed = 0.9, simplicity = 1.0 }
 
+# How the design is trained. These cost nothing when the network runs, so
+# they weigh only accuracy against simplicity.
+# training images shifted by up to [train] shift pixels each time they are seen
+[rules.augment]
+weight = 1.0
+variants.none = { accuracy = 0.75, size = 1.0, speed = 1.0, simplicity = 1.0 }
+variants.shift = { accuracy = 1.0, size = 1.0, speed = 1.0, simplicity = 0.8 }
+
+# the learning rate: constant, or a cosine from a higher peak down to zero
+[rules.schedule]
+weight = 1.0
+variants.constant = { accuracy = 0.8, size = 1.0, speed = 1.0, simplicity = 1.0 }
+variants.cosine = { accuracy = 1.0, size = 1.0, speed = 1.0, simplicity = 0.9 }
+
+# how long: [train] short_epochs or long_epochs
+[rules.training]
+weight = 1.0
+variants.short = { accuracy = 0.7, size = 1.0, speed = 1.0, simplicity = 1.0 }
+variants.long = { accuracy = 1.0, size = 1.0, speed = 1.0, simplicity = 0.8 }
+
 [draft]
 cnn_channels = { narrow = 8, medium = 16, wide = 32 }
 mlp_units = { narrow = 64, medium = 128, wide = 256 }
 kernel = 3
 
 [search]
-beam = 100   # wide enough for every design (72): a budget is checked after
+beam = 2000   # wide enough for every design (1152): a budget is checked after
 finalists = 5
 
 [checks]
@@ -92,8 +119,27 @@ mlp = [[50000, 0.95], [120000, 0.96], [300000, 0.97]]
 cnn = [[6000, 0.80], [20000, 0.85], [100000, 0.88]]
 mlp = [[50000, 0.83], [120000, 0.84], [300000, 0.85]]
 
+# What each improvement adds to the promise above (which is for a short,
+# constant, unaugmented run of single blocks).
+[promise_bonus.mnist]
+double = 0.003
+long = 0.006
+cosine = 0.002
+shift = 0.002
+
+[promise_bonus.fashion]
+double = 0.008
+long = 0.015
+cosine = 0.005
+shift = 0.003
+
 [train]
-epochs = 3
+short_epochs = 3
+long_epochs = 8
+# a cosine schedule starts at learning_rate times this
+cosine_peak = 2.0
+# the most an augmented image is shifted, in pixels, each way
+shift = 2
 batch = 64
 learning_rate = 0.001
 seed = 7
@@ -101,4 +147,27 @@ seed = 7
 samples = 0
 # the batch is split into this many chunks, one per thread, summed in order:
 # the same result on any machine
-chunks = 8
+chunks = 12
+
+# The search by training (--search): every design in this space that passes
+# the checks and the sentence's pins and budgets is trained and measured;
+# the best on held-out images wins.
+[space]
+depths = [1, 2, 3]
+cnn_channels = [8, 12, 16, 24, 32]
+kernels = [3, 5]
+mlp_units = [64, 128, 192, 256, 384, 512]
+learning_rates = [0.0005, 0.001, 0.002, 0.004]
+
+# Successive halving: each rung trains every design still in from scratch
+# for one pass over the first `rungs[i]` training images and measures it on
+# `validation[i]` held-out images; the best 1/keep go on. Selection never
+# sees the test set: the last `holdout` training images are the judges.
+[tournament]
+rungs = [500, 2000, 8000, 32000]
+validation = [1000, 2000, 5000, 10000]
+keep = 3
+holdout = 10000
+# with a size or speed goal: the smallest (or least work) of the designs
+# within this much of the best accuracy at the last rung
+tolerance = 0.003

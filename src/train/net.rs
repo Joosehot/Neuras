@@ -99,6 +99,7 @@ impl Model {
         for op in &self.ops {
             let a = acts.last().expect("input");
             let y = match *op {
+                Op::Conv { ic, oc, k, stride, h, w, ho, wo, p } if ho * wo >= 16 => conv_forward_col(a, &self.params[p], &self.params[p + 1], ic, oc, k, stride, h, w, ho, wo),
                 Op::Conv { ic, oc, k, stride, h, w, ho, wo, p } => {
                     let (wt, b) = (&self.params[p], &self.params[p + 1]);
                     let pad = (k / 2) as isize;
@@ -183,6 +184,10 @@ impl Model {
             let a = &t.acts[li];
             let out = &t.acts[li + 1];
             d = match *op {
+                Op::Conv { ic, oc, k, stride, h, w, ho, wo, p } if ho * wo >= 16 => {
+                    let (gw, rest) = grads[p..].split_at_mut(1);
+                    conv_backward_col(a, &d, &self.params[p], &mut gw[0], &mut rest[0], ic, oc, k, stride, h, w, ho, wo)
+                }
                 Op::Conv { ic, oc, k, stride, h, w, ho, wo, p } => {
                     let wt = &self.params[p];
                     let pad = (k / 2) as isize;
@@ -288,6 +293,105 @@ impl Model {
             }
         }
     }
+}
+
+/// The input unrolled for a convolution (im2col): one row per weight of a
+/// filter (channel, ky, kx), one column per output position, zero where the
+/// filter hangs over the edge. A convolution is then a matrix product whose
+/// inner loops run along whole maps.
+#[allow(clippy::too_many_arguments)]
+fn im2col(x: &[f32], ic: usize, k: usize, stride: usize, h: usize, w: usize, ho: usize, wo: usize) -> Vec<f32> {
+    let pad = (k / 2) as isize;
+    let n = ho * wo;
+    let mut col = vec![0f32; ic * k * k * n];
+    for c in 0..ic {
+        for ky in 0..k {
+            for kx in 0..k {
+                let row = &mut col[((c * k + ky) * k + kx) * n..][..n];
+                for oy in 0..ho {
+                    let iy = (oy * stride + ky) as isize - pad;
+                    if iy < 0 || iy >= h as isize {
+                        continue;
+                    }
+                    let src = &x[(c * h + iy as usize) * w..][..w];
+                    for ox in 0..wo {
+                        let ix = (ox * stride + kx) as isize - pad;
+                        if ix >= 0 && ix < w as isize {
+                            row[oy * wo + ox] = src[ix as usize];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    col
+}
+
+#[allow(clippy::too_many_arguments)]
+fn conv_forward_col(x: &[f32], wt: &[f32], b: &[f32], ic: usize, oc: usize, k: usize, stride: usize, h: usize, w: usize, ho: usize, wo: usize) -> Vec<f32> {
+    let n = ho * wo;
+    let kk = ic * k * k;
+    let col = im2col(x, ic, k, stride, h, w, ho, wo);
+    let mut y = vec![0f32; oc * n];
+    for o in 0..oc {
+        let yo = &mut y[o * n..(o + 1) * n];
+        yo.fill(b[o]);
+        let wo_ = &wt[o * kk..(o + 1) * kk];
+        for (j, &wv) in wo_.iter().enumerate() {
+            let cr = &col[j * n..(j + 1) * n];
+            for (yv, cv) in yo.iter_mut().zip(cr) {
+                *yv += wv * cv;
+            }
+        }
+    }
+    y
+}
+
+/// The backward pass of `conv_forward_col`: weight gradients as dot
+/// products of the output gradient with the unrolled input, and the input
+/// gradient folded back from the unrolled one (col2im).
+#[allow(clippy::too_many_arguments)]
+fn conv_backward_col(x: &[f32], d: &[f32], wt: &[f32], gw: &mut [f32], gb: &mut [f32], ic: usize, oc: usize, k: usize, stride: usize, h: usize, w: usize, ho: usize, wo: usize) -> Vec<f32> {
+    let n = ho * wo;
+    let kk = ic * k * k;
+    let col = im2col(x, ic, k, stride, h, w, ho, wo);
+    let mut dcol = vec![0f32; kk * n];
+    for o in 0..oc {
+        let g = &d[o * n..(o + 1) * n];
+        gb[o] += g.iter().sum::<f32>();
+        for j in 0..kk {
+            let cr = &col[j * n..(j + 1) * n];
+            gw[o * kk + j] += g.iter().zip(cr).map(|(a, b)| a * b).sum::<f32>();
+            let wv = wt[o * kk + j];
+            for (dv, gv) in dcol[j * n..(j + 1) * n].iter_mut().zip(g) {
+                *dv += wv * gv;
+            }
+        }
+    }
+    // col2im
+    let pad = (k / 2) as isize;
+    let mut dx = vec![0f32; ic * h * w];
+    for c in 0..ic {
+        for ky in 0..k {
+            for kx in 0..k {
+                let row = &dcol[((c * k + ky) * k + kx) * n..][..n];
+                for oy in 0..ho {
+                    let iy = (oy * stride + ky) as isize - pad;
+                    if iy < 0 || iy >= h as isize {
+                        continue;
+                    }
+                    let base = (c * h + iy as usize) * w;
+                    for ox in 0..wo {
+                        let ix = (ox * stride + kx) as isize - pad;
+                        if ix >= 0 && ix < w as isize {
+                            dx[base + ix as usize] += row[oy * wo + ox];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dx
 }
 
 fn he(rng: &mut Rng, n: usize, fan_in: f64) -> Vec<f32> {

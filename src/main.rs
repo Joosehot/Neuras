@@ -33,6 +33,10 @@ struct Cli {
     /// Every word Neuras knows
     #[arg(long)]
     vocabulary: bool,
+    /// Search by training: every allowed design in [space] runs a tournament
+    /// on held-out images, and the winner is trained in full and tested
+    #[arg(long)]
+    search: bool,
 }
 
 fn main() -> Result<()> {
@@ -47,23 +51,54 @@ fn main() -> Result<()> {
     };
     let sentence = cli.sentence.ok_or_else(|| anyhow!("say what the network should do, as in: neuras \"a small network that recognises handwritten digits\""))?;
     let mut d = neuras::design(&sentence, &cfg).map_err(|e| anyhow!(e.join("\n")))?;
-    let epochs = cli.epochs.unwrap_or(cfg.train.epochs);
-    d.epochs = epochs;
-    let mut text = neuras::report::design(&d);
-    print!("{text}");
+    if let Some(e) = cli.epochs {
+        d.plan.epochs = e;
+    }
+    let epochs = d.plan.epochs;
+    let (mut text, net, promise_from) = if cli.search {
+        let mut text = neuras::report::request(&d.spec, &d.title);
+        print!("{text}");
+        let r = neuras::tournament::run(&d.spec, &cfg, |line| println!("{line}")).map_err(|e| anyhow!(e))?;
+        let board = neuras::tournament::report(&r);
+        print!("{board}");
+        text.push_str(&board);
+        let w = &r.winner;
+        // the winner learns at the rate it won with (a cosine starts there)
+        d.plan.peak = w.candidate.lr;
+        // the promise is measured, not a rule of thumb: what it reached on
+        // the held-out images after one short pass
+        d.promise = *w.scores.last().expect("the winner ran every rung");
+        let layers = neuras::report::layers(&w.net);
+        print!("{layers}");
+        text.push_str(&layers);
+        (text, w.net.clone(), "its held-out accuracy at the last rung")
+    } else {
+        let text = neuras::report::design(&d);
+        print!("{text}");
+        (text, d.outcome.winner.net.as_ref().expect("the winner drafted").clone(), "rules.toml [promise]")
+    };
     std::fs::create_dir_all(&cli.out)?;
-    let net = d.outcome.winner.net.as_ref().expect("the winner drafted").clone();
     std::fs::write(cli.out.join("model.py"), neuras::codegen::pytorch(&net, &sentence, &d.title))?;
-    if cli.train {
+    if cli.train || cli.search {
         let ds = &cfg.datasets[&d.spec.dataset];
         let samples = cli.samples.unwrap_or(cfg.train.samples);
-        let head = format!("\ntraining on {} ({} epochs, batch {}, Adam {}, seed {}):", ds.title, epochs, cfg.train.batch, cfg.train.learning_rate, cfg.train.seed);
+        let p = &d.plan;
+        let head = format!(
+            "\ntraining on {} ({} epochs, batch {}, Adam {} {}{}, seed {}):",
+            ds.title,
+            epochs,
+            cfg.train.batch,
+            if p.cosine { "cosine from" } else { "at" },
+            p.peak,
+            if p.shift > 0 { format!(", shifts up to {} px", p.shift) } else { String::new() },
+            cfg.train.seed
+        );
         println!("{head}");
         text.push_str(&head);
         text.push('\n');
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(&ds.dir);
         let mut log = String::new();
-        let t = neuras::train::train(&net, &dir, d.spec.classes, &cfg, &neuras::train::Options { epochs, samples }, |line| {
+        let t = neuras::train::train(&net, &dir, d.spec.classes, &cfg, &neuras::train::Options { plan: d.plan.clone(), samples }, |line| {
             println!("{line}");
             log.push_str(line);
             log.push('\n');
@@ -73,7 +108,7 @@ fn main() -> Result<()> {
         let mut out = String::new();
         let kept = t.test_accuracy >= d.promise;
         out.push_str(&format!(
-            "\ntest accuracy: {:.2}% on {} unseen images (trained on {} images)\n  {}  promise           at least {:.1}%: {}\n",
+            "\ntest accuracy: {:.2}% on {} unseen images (trained on {} images)\n  {}  promise           at least {:.2}% ({promise_from}): {}\n",
             t.test_accuracy * 100.0,
             t.per_class.iter().map(|c| c.1).sum::<usize>(),
             t.samples,

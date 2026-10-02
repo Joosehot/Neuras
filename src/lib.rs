@@ -18,6 +18,7 @@ pub mod parser;
 pub mod report;
 pub mod rules;
 pub mod search;
+pub mod tournament;
 pub mod train;
 
 use config::Config;
@@ -30,7 +31,7 @@ pub struct Design {
     pub title: String,
     /// the test accuracy it should reach at least
     pub promise: f64,
-    pub epochs: usize,
+    pub plan: train::Plan,
 }
 
 pub fn design(sentence: &str, cfg: &Config) -> Result<Design, Vec<String>> {
@@ -38,9 +39,10 @@ pub fn design(sentence: &str, cfg: &Config) -> Result<Design, Vec<String>> {
     let outcome = search::search(&spec, cfg)?;
     let family = outcome.winner.chosen["family"].clone();
     let params = outcome.winner.net.as_ref().map_or(0, |n| n.params);
-    let promise = cfg.promise(&spec.dataset, &family, params);
+    let plan = train::Plan::from(&outcome.winner.chosen, cfg);
+    let promise = cfg.promise(&spec.dataset, &family, params, &outcome.winner.chosen);
     let title = cfg.datasets[&spec.dataset].title.clone();
-    Ok(Design { spec, outcome, title, promise, epochs: cfg.train.epochs })
+    Ok(Design { spec, outcome, title, promise, plan })
 }
 
 #[cfg(test)]

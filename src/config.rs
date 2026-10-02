@@ -55,12 +55,33 @@ pub struct Checks {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Train {
-    pub epochs: usize,
+    pub short_epochs: usize,
+    pub long_epochs: usize,
+    pub cosine_peak: f64,
+    pub shift: usize,
     pub batch: usize,
     pub learning_rate: f64,
     pub seed: u64,
     pub samples: usize,
     pub chunks: usize,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Space {
+    pub depths: Vec<usize>,
+    pub cnn_channels: Vec<usize>,
+    pub kernels: Vec<usize>,
+    pub mlp_units: Vec<usize>,
+    pub learning_rates: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Tournament {
+    pub rungs: Vec<usize>,
+    pub validation: Vec<usize>,
+    pub keep: usize,
+    pub holdout: usize,
+    pub tolerance: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -74,7 +95,11 @@ pub struct Config {
     pub checks: Checks,
     /// dataset -> family -> [(parameters, accuracy)], ascending
     pub promise: BTreeMap<String, BTreeMap<String, Vec<[f64; 2]>>>,
+    /// dataset -> variant -> accuracy it adds to the promise
+    pub promise_bonus: BTreeMap<String, BTreeMap<String, f64>>,
     pub train: Train,
+    pub space: Space,
+    pub tournament: Tournament,
 }
 
 /// The decisions, in the order the search makes them, with their variants.
@@ -82,14 +107,26 @@ pub const DECISIONS: &[(&str, &[&str])] = &[
     ("family", &["cnn", "mlp"]),
     ("depth", &["one", "two", "three"]),
     ("width", &["narrow", "medium", "wide"]),
+    ("block", &["single", "double"]),
     ("downsample", &["maxpool", "strided"]),
     ("head", &["gap", "flatten"]),
+    ("augment", &["none", "shift"]),
+    ("schedule", &["constant", "cosine"]),
+    ("training", &["short", "long"]),
 ];
 
 impl Config {
     /// The accuracy a design of this family and size promises on a task:
     /// between the table's points on a log scale of parameters.
-    pub fn promise(&self, dataset: &str, family: &str, params: u64) -> f64 {
+    pub fn promise(&self, dataset: &str, family: &str, params: u64, chosen: &BTreeMap<String, String>) -> f64 {
+        let base = self.promise_base(dataset, family, params);
+        // what the chosen training (and blocks) add, capped short of perfect
+        let bonus: f64 = self.promise_bonus.get(dataset).map_or(0.0, |b| chosen.values().filter_map(|v| b.get(v)).sum());
+        (base + bonus).min(0.995)
+    }
+
+    /// The promise for the plain recipe: short, constant, no augmentation.
+    pub fn promise_base(&self, dataset: &str, family: &str, params: u64) -> f64 {
         let t = &self.promise[dataset][family];
         let x = (params.max(1) as f64).ln();
         if x <= t[0][0].ln() {
@@ -141,6 +178,13 @@ impl Config {
                 }
             }
         }
+        let t = &c.tournament;
+        if t.rungs.is_empty() || t.rungs.len() != t.validation.len() || t.keep < 2 {
+            return Err("[tournament]: rungs and validation must pair up, keep at least 2".into());
+        }
+        if c.space.depths.is_empty() || c.space.cnn_channels.is_empty() || c.space.kernels.is_empty() || c.space.learning_rates.is_empty() {
+            return Err("[space]: every list needs a value".into());
+        }
         if c.train.chunks == 0 || c.train.batch == 0 {
             return Err("[train] chunks and batch must be at least 1".into());
         }
@@ -162,9 +206,12 @@ mod tests {
     #[test]
     fn a_promise_rises_with_size() {
         let c = Config::builtin();
-        assert!(c.promise("mnist", "cnn", 5000) < c.promise("mnist", "cnn", 50000));
-        assert_eq!(c.promise("mnist", "cnn", 10), 0.80);
-        assert!((c.promise("mnist", "cnn", 20000) - 0.97).abs() < 1e-9);
+        assert!(c.promise_base("mnist", "cnn", 5000) < c.promise_base("mnist", "cnn", 50000));
+        assert_eq!(c.promise_base("mnist", "cnn", 10), 0.80);
+        assert!((c.promise_base("mnist", "cnn", 20000) - 0.97).abs() < 1e-9);
+        let mut chosen = BTreeMap::new();
+        chosen.insert("training".to_string(), "long".to_string());
+        assert!(c.promise("mnist", "cnn", 20000, &chosen) > 0.97);
     }
 
     #[test]

@@ -7,13 +7,11 @@ use crate::search::describe;
 use crate::Design;
 use std::fmt::Write as _;
 
-pub fn design(d: &Design) -> String {
-    let s = &d.spec;
-    let o = &d.outcome;
-    let net = o.winner.net.as_ref().expect("the winner drafted");
+/// What was asked, and from which words.
+pub fn request(s: &crate::model::Spec, title: &str) -> String {
     let mut r = String::new();
     let _ = writeln!(r, "Neuras: \"{}\"", s.sentence);
-    let _ = writeln!(r, "task: {}: {} x {} x {} images, {} classes   <- \"{}\"", d.title, s.height, s.width, s.channels, s.classes, s.dataset_words);
+    let _ = writeln!(r, "task: {}: {} x {} x {} images, {} classes   <- \"{}\"", title, s.height, s.width, s.channels, s.classes, s.dataset_words);
     if !s.goals.is_empty() {
         let _ = writeln!(r, "goals: {}", s.goals.iter().map(|(g, w)| format!("{} <- \"{w}\"", g.name())).collect::<Vec<_>>().join(", "));
     }
@@ -23,15 +21,12 @@ pub fn design(d: &Design) -> String {
     if let Some((n, w)) = &s.max_macs {
         let _ = writeln!(r, "budget: at most {} multiply-adds per image   <- \"{w}\"", group(*n));
     }
-    let w = &o.weights;
-    let _ = writeln!(r, "weights: accuracy {:.2}, size {:.2}, speed {:.2}, simplicity {:.2}", w.accuracy, w.size, w.speed, w.simplicity);
-    let _ = writeln!(r, "\ndecisions:");
-    for dec in &o.decisions {
-        let alts = dec.scores.iter().map(|(v, sc)| format!("{v} {sc:.2}")).collect::<Vec<_>>().join(" | ");
-        let pin = dec.pinned_by.as_ref().map_or(String::new(), |p| format!("   [fixed by \"{p}\"]"));
-        let _ = writeln!(r, "  {:<11} {:<8} {}{}", dec.rule, dec.chosen, dec.meaning, pin);
-        let _ = writeln!(r, "  {:<11} {:<8} scores: {alts}", "", "");
-    }
+    r
+}
+
+/// The layers with their shapes, parameters and work.
+pub fn layers(net: &crate::model::Net) -> String {
+    let mut r = String::new();
     let _ = writeln!(r, "\nlayers:");
     let _ = writeln!(r, "  {:>2}  {:<32} {:<16} {:>10} {:>14}", "#", "layer", "output", "params", "multiply-adds");
     let _ = writeln!(r, "  {:>2}  {:<32} {:<16}", 0, "input", net.input.text());
@@ -44,11 +39,31 @@ pub fn design(d: &Design) -> String {
     }
     let rf = net.receptive.map_or("the whole image".to_string(), |v| format!("{v} x {v}"));
     let _ = writeln!(r, "  total: {} parameters ({:.1} kB as f32), {} multiply-adds per image, receptive field {rf}", group(net.params), net.params as f64 * 4.0 / 1000.0, group(net.macs));
+    r
+}
+
+pub fn design(d: &Design) -> String {
+    let s = &d.spec;
+    let o = &d.outcome;
+    let net = o.winner.net.as_ref().expect("the winner drafted");
+    let mut r = request(s, &d.title);
+    let w = &o.weights;
+    let _ = writeln!(r, "weights: accuracy {:.2}, size {:.2}, speed {:.2}, simplicity {:.2}", w.accuracy, w.size, w.speed, w.simplicity);
+    let _ = writeln!(r, "\ndecisions:");
+    for dec in &o.decisions {
+        let alts = dec.scores.iter().map(|(v, sc)| format!("{v} {sc:.2}")).collect::<Vec<_>>().join(" | ");
+        let pin = dec.pinned_by.as_ref().map_or(String::new(), |p| format!("   [fixed by \"{p}\"]"));
+        let _ = writeln!(r, "  {:<11} {:<8} {}{}", dec.rule, dec.chosen, dec.meaning, pin);
+        let _ = writeln!(r, "  {:<11} {:<8} scores: {alts}", "", "");
+    }
+    r.push_str(&layers(net));
     let _ = writeln!(r, "\nchecks:");
     for c in &o.winner.checks {
         let _ = writeln!(r, "  {}  {:<16} {}", if c.ok { "ok  " } else { "FAIL" }, c.name, c.detail);
     }
-    let _ = writeln!(r, "\npromise: at least {:.1}% accuracy on the {} test images it never trains on (rules.toml [promise]: a rule of thumb for a {} of {} parameters trained {} epochs)", d.promise * 100.0, s.dataset, o.winner.chosen["family"], group(net.params), d.epochs);
+    let _ = writeln!(r, "\npromise: at least {:.1}% accuracy on the {} test images it never trains on (rules.toml [promise]: a rule of thumb for a {} of {} parameters trained as planned)", d.promise * 100.0, s.dataset, o.winner.chosen["family"], group(net.params));
+    let p = &d.plan;
+    let _ = writeln!(r, "training plan: {} epochs, {} learning rate{}, {}", p.epochs, if p.cosine { "cosine" } else { "constant" }, if p.cosine { format!(" from {}", p.peak) } else { format!(" {}", p.peak) }, if p.shift > 0 { format!("images shifted up to {} pixels", p.shift) } else { "no augmentation".into() });
     let _ = writeln!(r, "\nfinalists:");
     for (i, f) in o.finalists.iter().enumerate() {
         let status = if f.chosen == o.winner.chosen {

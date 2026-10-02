@@ -16,8 +16,14 @@ pub fn draft(spec: &Spec, chosen: &Chosen, cfg: &Config) -> Result<Net, String> 
         let base = cfg.draft.cnn_channels[width];
         let k = cfg.draft.kernel;
         let strided = chosen.get("downsample").is_some_and(|d| d == "strided");
+        let double = chosen.get("block").is_some_and(|b| b == "double");
         for b in 0..n {
             let out = base << b;
+            // a double block sees twice at full size, then halves
+            if double {
+                layers.push(Layer::Conv { out, k, stride: 1 });
+                layers.push(Layer::Relu);
+            }
             layers.push(Layer::Conv { out, k, stride: if strided { 2 } else { 1 } });
             layers.push(Layer::Relu);
             if !strided {

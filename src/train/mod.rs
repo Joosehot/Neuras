@@ -29,9 +29,51 @@ pub struct Trained {
     pub model: Model,
 }
 
-pub struct Options {
+/// How the design is trained, from its training decisions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
     pub epochs: usize,
+    /// learning rate (the peak, with a cosine)
+    pub peak: f64,
+    pub cosine: bool,
+    /// the most an image is shifted, in pixels (0 = no augmentation)
+    pub shift: usize,
+}
+
+impl Plan {
+    pub fn from(chosen: &crate::rules::Chosen, cfg: &Config) -> Plan {
+        let t = &cfg.train;
+        let cosine = chosen.get("schedule").is_some_and(|s| s == "cosine");
+        Plan {
+            epochs: if chosen.get("training").is_some_and(|s| s == "long") { t.long_epochs } else { t.short_epochs },
+            peak: if cosine { t.learning_rate * t.cosine_peak } else { t.learning_rate },
+            cosine,
+            shift: if chosen.get("augment").is_some_and(|s| s == "shift") { t.shift } else { 0 },
+        }
+    }
+}
+
+pub struct Options {
+    pub plan: Plan,
     pub samples: usize,
+}
+
+/// The image moved by (dx, dy) pixels, zeros where it moved in from.
+fn shifted(x: &[f32], h: usize, w: usize, dx: isize, dy: isize) -> Vec<f32> {
+    let mut out = vec![0f32; h * w];
+    for y in 0..h {
+        let sy = y as isize - dy;
+        if sy < 0 || sy >= h as isize {
+            continue;
+        }
+        for xx in 0..w {
+            let sx = xx as isize - dx;
+            if sx >= 0 && sx < w as isize {
+                out[y * w + xx] = x[sy as usize * w + sx as usize];
+            }
+        }
+    }
+    out
 }
 
 pub fn train(net: &Net, dir: &Path, classes: usize, cfg: &Config, opts: &Options, mut progress: impl FnMut(&str)) -> Result<Trained, String> {
@@ -43,7 +85,10 @@ pub fn train(net: &Net, dir: &Path, classes: usize, cfg: &Config, opts: &Options
     let samples = if opts.samples == 0 { d.train.n } else { opts.samples.min(d.train.n) };
     let chunks = t.chunks;
     let mut epochs = Vec::new();
-    for e in 0..opts.epochs {
+    let plan = &opts.plan;
+    let steps_total = (opts.plan.epochs * samples.div_ceil(t.batch)).max(1);
+    let mut step = 0usize;
+    for e in 0..plan.epochs {
         let start = Instant::now();
         // a new order each epoch, from the seed
         let mut rng = Rng::new(t.seed ^ (0xE90C_u64 + e as u64));
@@ -65,6 +110,17 @@ pub fn train(net: &Net, dir: &Path, classes: usize, cfg: &Config, opts: &Options
                             let (mut l, mut r) = (0.0f64, 0usize);
                             for &i in part {
                                 let x = &train.x[i * pixels..(i + 1) * pixels];
+                                // a shift of its own for this image this epoch, from the seed
+                                let moved;
+                                let x = if plan.shift > 0 {
+                                    let mut r = Rng::new(t.seed ^ ((e as u64) << 32) ^ (i as u64).wrapping_mul(0x9E37_79B9));
+                                    let s = plan.shift * 2 + 1;
+                                    let (dx, dy) = (r.below(s) as isize - plan.shift as isize, r.below(s) as isize - plan.shift as isize);
+                                    moved = shifted(x, d.height, d.width, dx, dy);
+                                    &moved[..]
+                                } else {
+                                    x
+                                };
                                 let tr = model.forward(x);
                                 let (li, ok) = model.backward(&tr, train.y[i] as usize, &mut g);
                                 l += li as f64;
@@ -93,7 +149,9 @@ pub fn train(net: &Net, dir: &Path, classes: usize, cfg: &Config, opts: &Options
                     *x *= k;
                 }
             }
-            model.adam(&g, t.learning_rate);
+            let lr = if plan.cosine { plan.peak * 0.5 * (1.0 + (std::f64::consts::PI * step as f64 / steps_total as f64).cos()) } else { plan.peak };
+            step += 1;
+            model.adam(&g, lr);
         }
         let ep = Epoch { loss: loss / samples as f64, train_accuracy: right as f64 / samples as f64, seconds: start.elapsed().as_secs_f64() };
         progress(&format!("  epoch {}: loss {:.4}, train accuracy {:.2}%, {:.1} s", e + 1, ep.loss, ep.train_accuracy * 100.0, ep.seconds));
@@ -131,4 +189,29 @@ pub fn train(net: &Net, dir: &Path, classes: usize, cfg: &Config, opts: &Options
     confusions.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     confusions.truncate(3);
     Ok(Trained { epochs, samples, test_accuracy: correct as f64 / n as f64, per_class, confusions, model })
+}
+
+/// One design trained on one thread: one pass over `idx` in batches of
+/// `batch` at a constant learning rate. Deterministic: no threads, a fixed order.
+pub fn fit_one(model: &mut Model, x: &[f32], y: &[u8], pixels: usize, idx: &[usize], batch: usize, lr: f64) {
+    for b in idx.chunks(batch) {
+        let mut g = model.zero_grads();
+        for &i in b {
+            let t = model.forward(&x[i * pixels..(i + 1) * pixels]);
+            model.backward(&t, y[i] as usize, &mut g);
+        }
+        let k = 1.0 / b.len() as f32;
+        for a in g.iter_mut() {
+            for v in a.iter_mut() {
+                *v *= k;
+            }
+        }
+        model.adam(&g, lr);
+    }
+}
+
+/// The share of `idx` the model classifies right.
+pub fn accuracy_on(model: &Model, x: &[f32], y: &[u8], pixels: usize, idx: &[usize]) -> f64 {
+    let right = idx.iter().filter(|&&i| model.predict(&x[i * pixels..(i + 1) * pixels]) == y[i] as usize).count();
+    right as f64 / idx.len().max(1) as f64
 }

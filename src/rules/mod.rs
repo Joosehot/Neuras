@@ -2,10 +2,14 @@
 //! what each of its variants means; the numbers that score the variants
 //! live in rules.toml.
 
+pub mod augment;
+pub mod block;
 pub mod depth;
 pub mod downsample;
 pub mod family;
 pub mod head;
+pub mod schedule;
+pub mod training;
 pub mod width;
 
 use crate::model::Spec;
@@ -24,7 +28,17 @@ pub trait Rule {
 
 /// The rules in the order the search makes them.
 pub fn all() -> Vec<Box<dyn Rule>> {
-    vec![Box::new(family::Family), Box::new(depth::Depth), Box::new(width::Width), Box::new(downsample::Downsample), Box::new(head::Head)]
+    vec![
+        Box::new(family::Family),
+        Box::new(depth::Depth),
+        Box::new(width::Width),
+        Box::new(block::Block),
+        Box::new(downsample::Downsample),
+        Box::new(head::Head),
+        Box::new(augment::Augment),
+        Box::new(schedule::Schedule),
+        Box::new(training::Training),
+    ]
 }
 
 pub fn is_cnn(chosen: &Chosen) -> bool {
