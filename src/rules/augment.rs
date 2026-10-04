@@ -12,8 +12,9 @@ impl Rule for Augment {
     fn name(&self) -> &'static str {
         "augment"
     }
-    fn applies(&self, _: &Spec, _: &Chosen) -> bool {
-        true
+    fn applies(&self, spec: &Spec, _: &Chosen) -> bool {
+        // a board shifted is another board: no shifting when the answer is per node
+        !spec.per_node
     }
     fn meaning(&self, v: &str, _: &Chosen) -> String {
         match v {

@@ -18,6 +18,7 @@ impl Rule for Downsample {
     fn meaning(&self, v: &str, _: &Chosen) -> String {
         match v {
             "maxpool" => "a 2x2 max pool after each block".into(),
+            "none" => "nothing halved: every block at full size (the answer is per node)".into(),
             _ => "each block's convolution strided by 2".into(),
         }
     }

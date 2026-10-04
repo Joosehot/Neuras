@@ -26,6 +26,10 @@ pub struct Dataset {
     pub classes: usize,
     pub dir: String,
     pub labels: Vec<String>,
+    /// the answer is one value per input node (a board): nothing may be
+    /// halved, averaged or shifted
+    #[serde(default)]
+    pub per_node: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -167,7 +171,7 @@ impl Config {
             }
         }
         for (name, d) in &c.datasets {
-            if d.labels.len() != d.classes {
+            if !d.labels.is_empty() && d.labels.len() != d.classes {
                 return Err(format!("[datasets.{name}]: {} labels for {} classes", d.labels.len(), d.classes));
             }
             let p = c.promise.get(name).ok_or_else(|| format!("missing [promise] for {name}"))?;

@@ -79,6 +79,9 @@ const PHRASES: &[(&str, Tok)] = &[
     ("clothes", Tok::Data("fashion")),
     ("garments", Tok::Data("fashion")),
     ("fashion", Tok::Data("fashion")),
+    ("rules of chess", Tok::Data("chess")),
+    ("chess rules", Tok::Data("chess")),
+    ("chess", Tok::Data("chess")),
     // design choices named outright
     ("multilayer perceptron", Tok::Pin("family", "mlp")),
     ("fully connected", Tok::Pin("family", "mlp")),
@@ -95,6 +98,9 @@ const PHRASES: &[(&str, Tok)] = &[
     ("max pooling", Tok::Pin("downsample", "maxpool")),
     ("strided convolutions", Tok::Pin("downsample", "strided")),
     ("strided", Tok::Pin("downsample", "strided")),
+    ("full size", Tok::Pin("downsample", "none")),
+    ("no pooling", Tok::Pin("downsample", "none")),
+    ("flattened", Tok::Pin("head", "flatten")),
     // goals
     ("high accuracy", Tok::Goal(Goal::Accuracy)),
     ("accurate", Tok::Goal(Goal::Accuracy)),

@@ -79,6 +79,28 @@ fn main() -> Result<()> {
     };
     std::fs::create_dir_all(&cli.out)?;
     std::fs::write(cli.out.join("model.py"), neuras::codegen::pytorch(&net, &sentence, &d.title))?;
+    if d.spec.dataset == "chess" && cli.train {
+        let ds = &cfg.datasets[&d.spec.dataset];
+        let samples = cli.samples.unwrap_or(cfg.train.samples);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(&ds.dir);
+        let head = format!("\ntraining on {} ({} epochs, batch {}, Adam cosine from {}, seed {}):", ds.title, epochs, cfg.train.batch, d.plan.peak, cfg.train.seed);
+        println!("{head}");
+        text.push_str(&head);
+        text.push('\n');
+        let t = neuras::train::rules::train(&net, &dir, &cfg, epochs, samples, d.plan.peak, |line| println!("{line}")).map_err(|e| anyhow!(e))?;
+        for l in &t.log {
+            text.push_str(l);
+            text.push('\n');
+        }
+        let r = neuras::train::rules::report(&t.test);
+        print!("{r}");
+        text.push_str(&r);
+        std::fs::write(cli.out.join("weights.bin"), neuras::codegen::weights(&t.model.params))?;
+        std::fs::write(cli.out.join("net.txt"), net.layers.iter().map(|l| format!("{l:?}\n")).collect::<String>())?;
+        std::fs::write(cli.out.join("report.txt"), &text)?;
+        println!("\nwrote {}", cli.out.display());
+        return Ok(());
+    }
     if cli.train || cli.search {
         let ds = &cfg.datasets[&d.spec.dataset];
         let samples = cli.samples.unwrap_or(cfg.train.samples);

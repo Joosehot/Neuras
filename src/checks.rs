@@ -47,6 +47,20 @@ pub fn run(spec: &Spec, net: &Net, cfg: &Config) -> Vec<Check> {
         }
         None => out.push(check("receptive field", true, format!("dense layers see all {} x {} pixels at once", spec.height, spec.width))),
     }
+    if spec.per_node {
+        use crate::model::Layer;
+        let halves = net.layers.iter().any(|l| matches!(l, Layer::MaxPool | Layer::Conv { stride: 2, .. }));
+        let averages = net.layers.contains(&Layer::GlobalAvgPool);
+        out.push(check(
+            "per node",
+            !halves && !averages,
+            if !halves && !averages {
+                "the answer is one value per node: every map stays full size and the head keeps every node".into()
+            } else {
+                format!("the answer is one value per node, but the design {}{}", if halves { "halves the maps" } else { "" }, if averages { if halves { " and averages them away" } else { "averages the maps away" } } else { "" })
+            },
+        ));
+    }
     if let Some((max, words)) = &spec.max_params {
         out.push(check("parameters", net.params <= *max, format!("{} parameters (\"{words}\": at most {})", group(net.params), group(*max))));
     }

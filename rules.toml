@@ -63,6 +63,8 @@ variants.double = { accuracy = 1.0, size = 0.7, speed = 0.6, simplicity = 0.8 }
 weight = 1.0
 variants.maxpool = { accuracy = 1.0, size = 1.0, speed = 0.8, simplicity = 1.0 }
 variants.strided = { accuracy = 0.85, size = 1.0, speed = 1.0, simplicity = 0.9 }
+# full size: nothing halved (for a task whose answer is per node, like a board)
+variants.none = { accuracy = 0.7, size = 0.5, speed = 0.5, simplicity = 1.0 }
 
 # how a cnn turns feature maps into class scores
 [rules.head]
@@ -111,6 +113,26 @@ min_map = 2
 # ends). Rules of thumb for small networks, checked against Neuras's own
 # runs (3 epochs, Adam): digits cnn 6,218 params 93.5%, 23,946 params 97.9%;
 # clothing cnn 104,202 params 90.6%.
+[datasets.chess]
+title = "the rules of chess (a position in, its network out: legal moves, strikes, check)"
+height = 8
+width = 8
+channels = 17
+classes = 4227
+dir = "data/chess"
+labels = []
+per_node = true
+
+[promise.chess]
+cnn = [[100000, 0.10], [1000000, 0.50], [10000000, 0.80]]
+mlp = [[100000, 0.05], [1000000, 0.30], [10000000, 0.60]]
+
+[promise_bonus.chess]
+double = 0.02
+long = 0.05
+cosine = 0.01
+shift = 0.0
+
 [promise.mnist]
 cnn = [[1000, 0.80], [6000, 0.92], [20000, 0.97], [100000, 0.98]]
 mlp = [[50000, 0.95], [120000, 0.96], [300000, 0.97]]

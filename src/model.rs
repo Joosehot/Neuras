@@ -14,6 +14,8 @@ pub struct Spec {
     pub width: usize,
     pub channels: usize,
     pub classes: usize,
+    /// the answer is per input node: no halving, averaging or shifting
+    pub per_node: bool,
     /// at most this many parameters / multiply-adds per input
     pub max_params: Option<(u64, String)>,
     pub max_macs: Option<(u64, String)>,

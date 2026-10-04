@@ -12,6 +12,8 @@ use net::{Model, Rng};
 use std::path::Path;
 use std::time::Instant;
 
+pub mod rules;
+
 pub struct Epoch {
     pub loss: f64,
     pub train_accuracy: f64,

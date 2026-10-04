@@ -193,6 +193,26 @@ impl Model {
         loss
     }
 
+    /// Sigmoid cross-entropy against 0/1 `target`s (many yes/no answers at
+    /// once), a true answer weighing `pos_weight`: the loss, and the
+    /// gradients added into `grads`.
+    pub fn backward_bce(&self, t: &Trace, target: &[f32], pos_weight: f32, grads: &mut [Vec<f32>]) -> f32 {
+        let out = t.acts.last().expect("output");
+        let mut loss = 0f32;
+        let d: Vec<f32> = out
+            .iter()
+            .zip(target)
+            .map(|(&z, &y)| {
+                let p = 1.0 / (1.0 + (-z).exp());
+                let w = if y > 0.5 { pos_weight } else { 1.0 };
+                loss -= w * (y * p.max(1e-7).ln() + (1.0 - y) * (1.0 - p).max(1e-7).ln());
+                w * (p - y)
+            })
+            .collect();
+        self.backprop(t, d, grads);
+        loss
+    }
+
     /// The network's raw outputs for one input.
     pub fn outputs(&self, x: &[f32]) -> Vec<f32> {
         self.forward(x).acts.pop().expect("output")

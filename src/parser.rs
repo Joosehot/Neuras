@@ -101,6 +101,7 @@ pub fn parse(sentence: &str, cfg: &Config) -> Result<Spec, Vec<String>> {
         width: d.width,
         channels: d.channels,
         classes: d.classes,
+        per_node: d.per_node,
         max_params,
         max_macs,
         goals,
